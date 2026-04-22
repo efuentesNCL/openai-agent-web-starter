@@ -9,9 +9,11 @@ from openai import OpenAI
 
 BASE_DIR = Path(__file__).resolve().parent
 
+
 def load_env_file(env_path: Path) -> None:
     if not env_path.exists():
         return
+
     for raw_line in env_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
@@ -22,11 +24,14 @@ def load_env_file(env_path: Path) -> None:
         if key and key not in os.environ:
             os.environ[key] = value
 
+
 load_env_file(BASE_DIR / ".env")
 
-client = OpenAI()
 app = FastAPI()
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+api_key = os.getenv("OPENAI_API_KEY")
+client = OpenAI(api_key=api_key) if api_key else None
 
 SYSTEM_PROMPT = """
 You are a helpful support agent.
@@ -37,6 +42,7 @@ If the tool does not return a result, say so clearly.
 
 previous_response_id = None
 
+
 def get_order_status(order_id: str) -> str:
     fake_db = {
         "1001": "Order 1001 is packed and ready to ship.",
@@ -44,6 +50,7 @@ def get_order_status(order_id: str) -> str:
         "1003": "Order 1003 is delayed due to weather.",
     }
     return fake_db.get(order_id, f"No order found for {order_id}.")
+
 
 TOOLS = [
     {
@@ -64,13 +71,21 @@ TOOLS = [
     }
 ]
 
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request, "index.html")
+
 
 @app.post("/chat")
 async def chat(request: Request):
     global previous_response_id
+
+    if client is None:
+        return JSONResponse(
+            {"error": "OPENAI_API_KEY is missing on the server."},
+            status_code=500,
+        )
 
     data = await request.json()
     user_message = data.get("message", "").strip()
@@ -78,7 +93,7 @@ async def chat(request: Request):
     if not user_message:
         return JSONResponse({"error": "Message cannot be empty."}, status_code=400)
 
-    model = os.getenv("OPENAI_MODEL", "gpt-5.4")
+    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
     response = client.responses.create(
         model=model,
